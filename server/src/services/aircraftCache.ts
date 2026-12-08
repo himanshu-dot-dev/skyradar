@@ -3,6 +3,10 @@ import type { AircraftQueryFilter, OpenSkyResponse } from '../types/providers.js
 import { OpenSkyAdapter } from '../adapters/openSkyAdapter.js';
 import { FR24Adapter } from '../adapters/fr24Adapter.js';
 
+function formatError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 export class AircraftCacheService {
   private cache: NormalizedAircraft[] = [];
   private cacheMap: Map<string, NormalizedAircraft> = new Map();
@@ -14,16 +18,17 @@ export class AircraftCacheService {
   private activeProvider: DataSourceType = 'fr24';
 
   constructor() {
-    // Populate initial fallback flights so server has data immediately
-    this.cache = this.generateFallbackFlights();
-    for (const ac of this.cache) {
+    this.setCache(this.generateFallbackFlights());
+  }
+
+  private setCache(aircraft: NormalizedAircraft[]): void {
+    this.cache = aircraft;
+    this.cacheMap.clear();
+    for (const ac of aircraft) {
       this.cacheMap.set(ac.id, ac);
     }
   }
 
-  /**
-   * Retrieves active live aircraft, using in-memory cache or fetching fresh data
-   */
   public async getAircraft(filter?: AircraftQueryFilter): Promise<NormalizedAircraft[]> {
     const now = Date.now();
     const isExpired = now - this.lastFetchTimestamp > this.ttlMs;
@@ -42,7 +47,6 @@ export class AircraftCacheService {
 
     let results = this.cache;
 
-    // Apply Filters if provided
     if (filter) {
       if (filter.search) {
         const query = filter.search.toLowerCase().trim();
@@ -90,80 +94,69 @@ export class AircraftCacheService {
     this.isFetching = true;
 
     try {
-      // --- Stage 1: Try Primary Global Live Feed ---
       try {
         const liveList = await FR24Adapter.fetchLive(1500);
         if (liveList && liveList.length > 0) {
-          this.cache = liveList;
-          this.cacheMap.clear();
-          for (const ac of liveList) {
-            this.cacheMap.set(ac.id, ac);
-          }
+          this.setCache(liveList);
           this.lastFetchTimestamp = Date.now();
           this.isConnected = true;
           this.activeProvider = 'fr24';
           console.log(`[AircraftCacheService] Live fleet refreshed: ${liveList.length} real aircraft loaded from primary feed.`);
           return this.cache;
         }
-      } catch (primaryErr: any) {
-        console.warn('[AircraftCacheService] Primary feed unavailable, failing over to OpenSky:', primaryErr?.message || primaryErr);
+      } catch (primaryErr: unknown) {
+        console.warn('[AircraftCacheService] Primary feed unavailable, failing over to OpenSky:', formatError(primaryErr));
       }
 
-      // --- Stage 2: Secondary Failover (OpenSky Network) ---
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 8000);
-
-        const url = 'https://opensky-network.org/api/states/all';
-        const response = await fetch(url, {
-          headers: {
-            'User-Agent': 'SkyRadar/1.0 (FlightTrackerApp; https://github.com/himanshu-dot-dev/skyradar)',
-            Accept: 'application/json',
-          },
-          signal: controller.signal,
-        });
-
-        clearTimeout(timeout);
-
-        if (response.ok) {
-          const rawData = (await response.json()) as OpenSkyResponse;
-          const normalized = OpenSkyAdapter.normalize(rawData);
-
-          if (normalized.length > 0) {
-            this.cache = normalized;
-            this.cacheMap.clear();
-            for (const ac of normalized) {
-              this.cacheMap.set(ac.id, ac);
-            }
-            this.lastFetchTimestamp = Date.now();
-            this.isConnected = true;
-            this.activeProvider = 'opensky';
-            console.log(`[AircraftCacheService] OpenSky secondary feed refreshed: ${normalized.length} live aircraft loaded.`);
-            return this.cache;
-          }
-        } else {
-          console.warn(`[AircraftCacheService] OpenSky returned HTTP ${response.status}`);
-        }
-      } catch (openSkyErr: any) {
-        console.warn('[AircraftCacheService] OpenSky secondary failover failed:', openSkyErr?.message || openSkyErr);
+      const openSkyAircraft = await this.fetchOpenSky();
+      if (openSkyAircraft && openSkyAircraft.length > 0) {
+        this.setCache(openSkyAircraft);
+        this.lastFetchTimestamp = Date.now();
+        this.isConnected = true;
+        this.activeProvider = 'opensky';
+        console.log(`[AircraftCacheService] OpenSky secondary feed refreshed: ${openSkyAircraft.length} live aircraft loaded.`);
+        return this.cache;
       }
 
-      // --- Stage 3: Offline / Retained Fallback ---
       this.isConnected = false;
       this.lastFetchTimestamp = Date.now() - this.ttlMs + 10000; // Retry in 10s
 
-      // If cache is empty, ensure fallback flights exist
       if (this.cache.length === 0) {
-        this.cache = this.generateFallbackFlights();
-        for (const ac of this.cache) {
-          this.cacheMap.set(ac.id, ac);
-        }
+        this.setCache(this.generateFallbackFlights());
         this.activeProvider = 'simulated';
       }
 
       return this.cache;
     } finally {
       this.isFetching = false;
+    }
+  }
+
+  private async fetchOpenSky(): Promise<NormalizedAircraft[] | null> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+
+    try {
+      const response = await fetch('https://opensky-network.org/api/states/all', {
+        headers: {
+          'User-Agent': 'SkyRadar/1.0 (FlightTrackerApp; https://github.com/himanshu-dot-dev/skyradar)',
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        console.warn(`[AircraftCacheService] OpenSky returned HTTP ${response.status}`);
+        return null;
+      }
+
+      const rawData = (await response.json()) as OpenSkyResponse;
+      return OpenSkyAdapter.normalize(rawData);
+    } catch (openSkyErr: unknown) {
+      console.warn('[AircraftCacheService] OpenSky secondary failover failed:', formatError(openSkyErr));
+      return null;
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
@@ -257,16 +250,10 @@ export class AircraftCacheService {
     return flights;
   }
 
-  /**
-   * Retrieves single aircraft by 24-bit Mode-S Hex ID
-   */
   public getById(id: string): NormalizedAircraft | null {
     return this.cacheMap.get(id.toLowerCase().trim()) || null;
   }
 
-  /**
-   * Returns health status of the cache service
-   */
   public getStatus(): SystemStatus {
     return {
       totalAircraftCount: this.cache.length,

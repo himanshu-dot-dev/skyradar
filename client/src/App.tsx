@@ -8,33 +8,29 @@ import { SkyPreloader } from './components/Preloader/SkyPreloader';
 import { useAircraftStore } from './store/aircraftStore';
 import { useGlobeStore } from './store/globeStore';
 
+declare global {
+  interface Window {
+    useAircraftStore?: typeof useAircraftStore;
+    useGlobeStore?: typeof useGlobeStore;
+  }
+}
+
 export const App: React.FC = () => {
   const [globeHandle, setGlobeHandle] = useState<CesiumGlobeHandle | null>(null);
 
   // Expose store for debugging & verification
   useEffect(() => {
-    (window as any).useAircraftStore = useAircraftStore;
-    (window as any).useGlobeStore = useGlobeStore;
+    window.useAircraftStore = useAircraftStore;
+    window.useGlobeStore = useGlobeStore;
   }, []);
 
   return (
     <div style={{ width: '100vw', height: '100vh', position: 'relative', overflow: 'hidden' }}>
-      {/* Full-Screen Fast Cloud & Airliner Preloader */}
       <SkyPreloader isGlobeReady={globeHandle !== null} />
-
-      {/* 3D Cesium Earth Canvas */}
       <CesiumGlobe onViewerReady={setGlobeHandle} />
-
-      {/* Top Glassmorphic Navigation Header */}
       <Header globeHandle={globeHandle} />
-
-      {/* Left-Hand Aircraft Directory & Radar Search Drawer */}
       <AircraftSearchDrawer globeHandle={globeHandle} />
-
-      {/* Floating HUD Camera & Layer Toolbar */}
       <GlobeToolbar globeHandle={globeHandle} />
-
-      {/* Selected Aircraft Telemetry Inspector Card */}
       <AircraftTelemetryCard globeHandle={globeHandle} />
     </div>
   );

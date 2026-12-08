@@ -767,12 +767,10 @@ function getAircraftTexture(
   const cx = size / 2;
   const cy = size / 2;
 
-  // 1. Tactical Reticle (when selected)
   if (isSelected) {
     drawReticle(ctx, cx, cy, size);
   }
 
-  // 2. Draw Type-Specific Aircraft Morphology
   ctx.save();
   ctx.translate(cx, cy);
   const s = size / 120;
@@ -889,9 +887,49 @@ export class AircraftLayer {
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
   }
 
-  /**
-   * Batch updates all aircraft billboards & callsign labels at 60 FPS
-   */
+  private computeBillboardRotation(
+    ac: NormalizedAircraft,
+    position: Cesium.Cartesian3,
+    isVisible: boolean
+  ): number {
+    if (!isVisible) {
+      return -Cesium.Math.toRadians(ac.movement.heading);
+    }
+
+    const posNorth = Cesium.Cartesian3.fromDegrees(
+      ac.position.longitude,
+      ac.position.latitude + 0.05,
+      ac.position.altitudeMeters
+    );
+    const screenPos = Cesium.SceneTransforms.worldToWindowCoordinates(this.viewer.scene, position);
+    const screenPosNorth = Cesium.SceneTransforms.worldToWindowCoordinates(this.viewer.scene, posNorth);
+
+    if (!screenPos || !screenPosNorth) {
+      return -Cesium.Math.toRadians(ac.movement.heading);
+    }
+
+    const dx = screenPosNorth.x - screenPos.x;
+    const dy = screenPosNorth.y - screenPos.y;
+    const northAngleRad = Math.atan2(dx, -dy);
+    return -(northAngleRad + Cesium.Math.toRadians(ac.movement.heading));
+  }
+
+  private pruneStale(activeIds: Set<string>) {
+    for (const [id, bb] of this.billboards.entries()) {
+      if (!activeIds.has(id)) {
+        this.billboardCollection.remove(bb);
+        this.billboards.delete(id);
+      }
+    }
+
+    for (const [id, lbl] of this.labels.entries()) {
+      if (!activeIds.has(id)) {
+        this.labelCollection.remove(lbl);
+        this.labels.delete(id);
+      }
+    }
+  }
+
   public update(aircraftList: NormalizedAircraft[], selectedId: string | null) {
     if (!this.viewer || this.viewer.isDestroyed()) return;
     this.selectedId = selectedId;
@@ -902,43 +940,21 @@ export class AircraftLayer {
       activeIds.add(ac.id);
       const isSelected = ac.id === selectedId;
 
-      // Extract real aircraft archetype details and authentic airline livery
       const categoryDetails = getAircraftCategoryDetails(ac.aircraftType);
       const livery = getAirlineLivery(ac.callsign, ac.operator);
       const textureKey = `${categoryDetails.category}_${livery.tailColor}_${livery.accentColor}_${isSelected ? '1' : '0'}`;
       const textureUrl = getAircraftTexture(categoryDetails.category, livery, isSelected);
       const targetScale = isSelected ? categoryDetails.selectedScale : categoryDetails.baseScale;
 
-      // Convert coordinates (lon, lat, altMeters) to Cesium Cartesian3
       const position = Cesium.Cartesian3.fromDegrees(
         ac.position.longitude,
         ac.position.latitude,
         ac.position.altitudeMeters
       );
 
-      // Horizon Occlusion Culling
       const isVisible = this.occluder.isPointVisible(position);
+      const finalRotation = this.computeBillboardRotation(ac, position, isVisible);
 
-      // Surface-locked heading
-      let finalRotation = -Cesium.Math.toRadians(ac.movement.heading);
-      if (isVisible) {
-        const posNorth = Cesium.Cartesian3.fromDegrees(
-          ac.position.longitude,
-          ac.position.latitude + 0.05,
-          ac.position.altitudeMeters
-        );
-        const screenPos = Cesium.SceneTransforms.worldToWindowCoordinates(this.viewer.scene, position);
-        const screenPosNorth = Cesium.SceneTransforms.worldToWindowCoordinates(this.viewer.scene, posNorth);
-
-        if (screenPos && screenPosNorth) {
-          const dx = screenPosNorth.x - screenPos.x;
-          const dy = screenPosNorth.y - screenPos.y;
-          const northAngleRad = Math.atan2(dx, -dy);
-          finalRotation = -(northAngleRad + Cesium.Math.toRadians(ac.movement.heading));
-        }
-      }
-
-      // --- 1. Type-Accurate Airplane Billboard Marker ---
       let billboard = this.billboards.get(ac.id);
 
       if (!billboard) {
@@ -961,7 +977,7 @@ export class AircraftLayer {
         billboard.position = position;
         billboard.rotation = finalRotation;
 
-        // ONLY update texture and scale when selection or type actually changes
+        // Only update texture and scale when selection or type changes
         if (billboard._currentTextureKey !== textureKey) {
           billboard.image = textureUrl;
           billboard.scale = targetScale;
@@ -969,7 +985,6 @@ export class AircraftLayer {
         }
       }
 
-      // --- 2. High-Legibility Callsign Radar Label ---
       let label = this.labels.get(ac.id) as AircraftLabel | undefined;
       const labelText = ac.callsign || ac.id.toUpperCase();
 
@@ -1036,20 +1051,7 @@ export class AircraftLayer {
       }
     }
 
-    // Remove any stale aircraft
-    for (const [id, bb] of this.billboards.entries()) {
-      if (!activeIds.has(id)) {
-        this.billboardCollection.remove(bb);
-        this.billboards.delete(id);
-      }
-    }
-
-    for (const [id, lbl] of this.labels.entries()) {
-      if (!activeIds.has(id)) {
-        this.labelCollection.remove(lbl);
-        this.labels.delete(id);
-      }
-    }
+    this.pruneStale(activeIds);
   }
 
   public destroy() {

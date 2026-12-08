@@ -10,8 +10,17 @@ import { SimulatedTrafficGenerator } from '../../services/simulatedTraffic';
 import { LiveTrafficService } from '../../services/liveTraffic';
 
 // Explicitly set Cesium base URL for static assets/workers and suppress Ion warnings
-(Cesium.buildModuleUrl as any).setBaseUrl('/cesium/');
+(Cesium.buildModuleUrl as typeof Cesium.buildModuleUrl & { setBaseUrl: (url: string) => void }).setBaseUrl('/cesium/');
 Cesium.Ion.defaultAccessToken = '';
+
+declare global {
+  interface Window {
+    __viewer?: Cesium.Viewer;
+    __aircraftLayer?: AircraftLayer;
+    __flightPathLayer?: FlightPathLayer;
+    __weatherRadarLayer?: WeatherRadarLayer;
+  }
+}
 
 export interface CesiumGlobeHandle {
   flyToHome: () => void;
@@ -67,10 +76,15 @@ export const CesiumGlobe: React.FC<CesiumGlobeProps> = ({ onViewerReady }) => {
   const imageryLayer = useGlobeStore((s) => s.imageryLayer);
   const enableLighting = useGlobeStore((s) => s.enableLighting);
   const showAtmosphere = useGlobeStore((s) => s.showAtmosphere);
+  const onViewerReadyRef = useRef(onViewerReady);
+  useEffect(() => {
+    onViewerReadyRef.current = onViewerReady;
+  }, [onViewerReady]);
 
-  // Initialize Cesium Viewer, Aircraft Layer & Flight Path Layer
   useEffect(() => {
     if (!containerRef.current) return;
+
+    const initialGlobeState = useGlobeStore.getState();
 
     const viewer = new Cesium.Viewer(containerRef.current, {
       animation: false,
@@ -98,26 +112,23 @@ export const CesiumGlobe: React.FC<CesiumGlobeProps> = ({ onViewerReady }) => {
     });
 
     viewerRef.current = viewer;
-    (window as any).__viewer = viewer;
+    window.__viewer = viewer;
 
-    // Support High-DPI / Retina displays for razor-sharp typography and textures
     viewer.useBrowserRecommendedResolution = false;
     viewer.resolutionScale = Math.min(2.0, window.devicePixelRatio || 1.0);
 
-    // Load initial imagery
-    loadImageryProvider(imageryLayer).then((provider) => {
+    loadImageryProvider(initialGlobeState.imageryLayer).then((provider) => {
       if (viewer && !viewer.isDestroyed()) {
         viewer.imageryLayers.removeAll();
         viewer.imageryLayers.addImageryProvider(provider);
       }
     });
 
-    // Scene & Globe aesthetics
     const scene = viewer.scene;
     const globe = scene.globe;
 
-    globe.enableLighting = enableLighting;
-    globe.showGroundAtmosphere = showAtmosphere;
+    globe.enableLighting = initialGlobeState.enableLighting;
+    globe.showGroundAtmosphere = initialGlobeState.showAtmosphere;
     globe.atmosphereLightIntensity = 10.0;
     globe.atmosphereRayleighCoefficient = new Cesium.Cartesian3(5.5e-6, 13.0e-6, 22.4e-6);
     globe.depthTestAgainstTerrain = false;
@@ -260,21 +271,19 @@ export const CesiumGlobe: React.FC<CesiumGlobeProps> = ({ onViewerReady }) => {
       },
     });
 
-    // Initialize Aircraft Layer
     const aircraftLayer = new AircraftLayer(viewer, (id) => {
       useAircraftStore.getState().selectAircraft(id);
     });
     aircraftLayerRef.current = aircraftLayer;
-    (window as any).__aircraftLayer = aircraftLayer;
+    window.__aircraftLayer = aircraftLayer;
 
-    // Initialize Dotted Flight Path Layer
     const flightPathLayer = new FlightPathLayer(viewer);
     flightPathLayerRef.current = flightPathLayer;
-    (window as any).__flightPathLayer = flightPathLayer;
+    window.__flightPathLayer = flightPathLayer;
 
     const weatherLayer = new WeatherRadarLayer(viewer);
     weatherRadarLayerRef.current = weatherLayer;
-    (window as any).__weatherRadarLayer = weatherLayer;
+    window.__weatherRadarLayer = weatherLayer;
 
     // Initialize Simulation Engine & Live Traffic Service
     const simTraffic = new SimulatedTrafficGenerator();
@@ -409,9 +418,7 @@ export const CesiumGlobe: React.FC<CesiumGlobeProps> = ({ onViewerReady }) => {
       getViewer: () => viewer,
     };
 
-    if (onViewerReady) {
-      onViewerReady(handle);
-    }
+    onViewerReadyRef.current?.(handle);
 
     return () => {
       viewer.scene.canvas.removeEventListener('wheel', onCanvasWheel, { capture: true });
@@ -435,7 +442,6 @@ export const CesiumGlobe: React.FC<CesiumGlobeProps> = ({ onViewerReady }) => {
     };
   }, []);
 
-  // Update imagery layer when changed in store
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
@@ -448,14 +454,12 @@ export const CesiumGlobe: React.FC<CesiumGlobeProps> = ({ onViewerReady }) => {
     });
   }, [imageryLayer]);
 
-  // Update day/night sun lighting
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
     viewer.scene.globe.enableLighting = enableLighting;
   }, [enableLighting]);
 
-  // Update atmosphere
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;

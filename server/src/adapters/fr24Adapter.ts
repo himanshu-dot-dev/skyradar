@@ -22,24 +22,18 @@ export class FR24Adapter {
         signal: controller.signal,
       });
 
-      clearTimeout(timeout);
-
       if (!response.ok) {
         throw new Error(`FR24 feed responded with status ${response.status} ${response.statusText}`);
       }
 
-      const data = await response.json();
+      const data = (await response.json()) as Record<string, unknown>;
       return this.normalize(data);
-    } catch (err) {
+    } finally {
       clearTimeout(timeout);
-      throw err;
     }
   }
 
-  /**
-   * Normalizes raw FR24 feed data into NormalizedAircraft records
-   */
-  public static normalize(data: Record<string, any>): NormalizedAircraft[] {
+  public static normalize(data: Record<string, unknown>): NormalizedAircraft[] {
     const results: NormalizedAircraft[] = [];
     const keys = Object.keys(data).filter(
       (k) => !['full_count', 'version', 'stats'].includes(k)
@@ -55,7 +49,6 @@ export class FR24Adapter {
       const lat = typeof raw[1] === 'number' ? raw[1] : null;
       const lon = typeof raw[2] === 'number' ? raw[2] : null;
 
-      // Coordinate validity check
       if (lat === null || lon === null || isNaN(lat) || isNaN(lon)) continue;
       if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
 
@@ -71,13 +64,11 @@ export class FR24Adapter {
       const verticalRateFpm = typeof raw[15] === 'number' ? raw[15] : 0;
       const callsign = (raw[16] || raw[13] || hex).toString().trim().toUpperCase();
 
-      // Check emergency squawk codes
       let emergency: NormalizedAircraft['emergency'] = 'none';
       if (squawk === '7700') emergency = 'general';
       else if (squawk === '7600') emergency = 'reserved';
       else if (squawk === '7500') emergency = 'unlawful';
 
-      // Airline operator enrichment
       const { operator } = enrichAirline(callsign);
 
       // Origin and destination route enrichment (IATA codes in raw[11] and raw[12])

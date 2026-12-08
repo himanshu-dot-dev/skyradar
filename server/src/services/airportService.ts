@@ -26,9 +26,9 @@ function loadAirports(): Record<string, AirportRecord> {
     ];
     const filePath = candidates.find((p) => fs.existsSync(p));
 
-    if (filePath && fs.existsSync(filePath)) {
+    if (filePath) {
       const raw = fs.readFileSync(filePath, 'utf-8');
-      airportsMap = JSON.parse(raw);
+      airportsMap = JSON.parse(raw) as Record<string, AirportRecord>;
     } else {
       console.warn('[AirportService] airports.json not found in candidate paths');
       airportsMap = {};

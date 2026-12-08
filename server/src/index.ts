@@ -15,18 +15,15 @@ const PORT = Number(process.env.PORT) || 3001;
 app.use(cors());
 app.use(express.json());
 
-// Health Check Endpoint
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'SkyRadar Live ADS-B Backend' });
 });
 
-// System Status Endpoint
 app.get('/api/system/status', (_req: Request, res: Response) => {
   const status = aircraftCache.getStatus();
   res.json(status);
 });
 
-// Live Aircraft Retrieval
 app.get('/api/aircraft/live', async (req: Request, res: Response) => {
   try {
     const filter: AircraftQueryFilter = {};
@@ -59,13 +56,12 @@ app.get('/api/aircraft/live', async (req: Request, res: Response) => {
       timestamp: Date.now(),
       aircraft,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('Error fetching live aircraft:', err);
     res.status(500).json({ error: 'Failed to retrieve live aircraft telemetry' });
   }
 });
 
-// Single Aircraft Details by Mode-S Hex ID
 app.get('/api/aircraft/:id', (req: Request, res: Response) => {
   const id = req.params.id;
   const aircraft = aircraftCache.getById(id);
@@ -108,7 +104,6 @@ if (clientDistPath) {
 
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`📡 [SkyRadar Server] Live ADS-B backend running on port ${PORT}`);
-  // Pre-warm the cache immediately
   aircraftCache.getAircraft().catch((e) => console.error('Initial cache warm-up error:', e));
 });
 

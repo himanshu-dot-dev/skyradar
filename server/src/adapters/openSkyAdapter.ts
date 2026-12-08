@@ -3,9 +3,6 @@ import type { OpenSkyResponse } from '../types/providers.js';
 import { enrichAirline } from '../services/aircraftEnricher.js';
 
 export class OpenSkyAdapter {
-  /**
-   * Normalizes an OpenSky API response into unified NormalizedAircraft records
-   */
   public static normalize(data: OpenSkyResponse): NormalizedAircraft[] {
     if (!data || !data.states || !Array.isArray(data.states)) {
       return [];
@@ -32,7 +29,6 @@ export class OpenSkyAdapter {
       const verticalRateMs = state[11] as number | null;
       const squawk = (state[14] as string) || null;
 
-      // Filter out aircraft with missing coordinates
       if (longitude === null || latitude === null || isNaN(longitude) || isNaN(latitude)) {
         continue;
       }
@@ -43,20 +39,16 @@ export class OpenSkyAdapter {
       // Convert vertical rate from m/s to feet per minute (1 m/s = 196.85 fpm)
       const verticalRateFpm = verticalRateMs !== null ? Math.round(verticalRateMs * 196.85) : 0;
 
-      // Altitude calculations
       const altitudeMeters = baroAltitudeMeters !== null ? Math.max(0, Math.round(baroAltitudeMeters)) : 0;
       const altitudeFeet = Math.round(altitudeMeters * 3.28084);
 
-      // Heading (0 - 360)
       const heading = trueTrackDeg !== null ? Math.round(((trueTrackDeg % 360) + 360) % 360) : 0;
 
-      // Determine Emergency Status from squawk code
       let emergency: EmergencyStatus = 'none';
       if (squawk === '7700') emergency = 'general';
       else if (squawk === '7600') emergency = 'unlawful';
       else if (squawk === '7500') emergency = 'unlawful';
 
-      // Airline enrichment
       const { operator, country } = enrichAirline(callsign);
 
       const aircraft: NormalizedAircraft = {

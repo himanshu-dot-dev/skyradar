@@ -22,7 +22,6 @@ export const DEFAULT_FILTERS: AircraftFilters = {
 };
 
 export function matchesFilters(ac: NormalizedAircraft, filters: AircraftFilters): boolean {
-  // 1. Text Search query (callsign, hex id, operator, registration, type)
   if (filters.searchQuery.trim()) {
     const q = filters.searchQuery.trim().toLowerCase();
     const callsign = (ac.callsign || '').toLowerCase();
@@ -41,29 +40,24 @@ export function matchesFilters(ac: NormalizedAircraft, filters: AircraftFilters)
     if (!matchesText) return false;
   }
 
-  // 2. Altitude Filter
   const altFt = ac.position.altitudeFeet;
   if (altFt < filters.minAltitudeFt || altFt > filters.maxAltitudeFt) {
     return false;
   }
 
-  // Altitude Presets
   if (filters.altitudePreset === 'ground' && altFt > 1000) return false;
   if (filters.altitudePreset === 'low' && (altFt <= 1000 || altFt > 10000)) return false;
   if (filters.altitudePreset === 'mid' && (altFt <= 10000 || altFt > 28000)) return false;
   if (filters.altitudePreset === 'high' && altFt <= 28000) return false;
 
-  // 3. Ground Speed Filter
   if (ac.movement.speedKnots < filters.minSpeedKnots) {
     return false;
   }
 
-  // 4. Vertical Profile Filter
   if (filters.verticalProfile === 'climbing' && ac.movement.verticalRateFpm <= 250) return false;
   if (filters.verticalProfile === 'descending' && ac.movement.verticalRateFpm >= -250) return false;
   if (filters.verticalProfile === 'cruising' && Math.abs(ac.movement.verticalRateFpm) > 250) return false;
 
-  // 5. Emergency Squawk Filter
   if (filters.emergencyOnly) {
     const isEmerg =
       ac.emergency !== 'none' ||

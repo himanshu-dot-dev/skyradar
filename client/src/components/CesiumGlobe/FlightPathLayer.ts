@@ -18,7 +18,6 @@ export class FlightPathLayer {
   private originBillboard: Cesium.Billboard | null = null;
   private destBillboard: Cesium.Billboard | null = null;
 
-  private currentSelectedId: string | null = null;
   private airportPinTexture: string | null = null;
   private occluder: Cesium.EllipsoidalOccluder;
 
@@ -127,208 +126,199 @@ export class FlightPathLayer {
     return coords;
   }
 
-  /**
-   * Updates flight paths and waypoint badges for the selected aircraft
-   */
+  private hideAll() {
+    if (this.selectedPastPolyline) this.selectedPastPolyline.show = false;
+    if (this.selectedFuturePolyline) this.selectedFuturePolyline.show = false;
+    if (this.originLabel) this.originLabel.show = false;
+    if (this.destLabel) this.destLabel.show = false;
+    if (this.originBillboard) this.originBillboard.show = false;
+    if (this.destBillboard) this.destBillboard.show = false;
+  }
+
+  private upsertBillboard(
+    existing: Cesium.Billboard | null,
+    position: Cesium.Cartesian3,
+    show: boolean
+  ): Cesium.Billboard | null {
+    if (!existing && this.airportPinTexture) {
+      return this.billboardCollection.add({
+        position,
+        image: this.airportPinTexture,
+        show,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        scale: 0.9,
+      });
+    }
+    if (existing) {
+      existing.show = show;
+      existing.position = position;
+    }
+    return existing;
+  }
+
   public update(
     aircraftList: NormalizedAircraft[],
     selectedId: string | null,
     showFlightPaths = true
   ) {
     if (!this.viewer || this.viewer.isDestroyed()) return;
-    this.currentSelectedId = selectedId;
     this.occluder.cameraPosition = this.viewer.camera.positionWC;
 
     const selectedAircraft = selectedId ? aircraftList.find((ac) => ac.id === selectedId) : null;
+    if (!showFlightPaths || !selectedAircraft || selectedAircraft.position.isGround) {
+      this.hideAll();
+      return;
+    }
 
-    if (showFlightPaths && selectedAircraft && !selectedAircraft.position.isGround) {
-      const alt = selectedAircraft.position.altitudeMeters;
-      let pastPositions: Cesium.Cartesian3[];
-      let futurePositions: Cesium.Cartesian3[];
-      let originPos: Cesium.Cartesian3;
-      let destPos: Cesium.Cartesian3;
-      let depBadgeText: string;
-      let arrBadgeText: string;
+    const alt = selectedAircraft.position.altitudeMeters;
+    let pastPositions: Cesium.Cartesian3[];
+    let futurePositions: Cesium.Cartesian3[];
+    let originPos: Cesium.Cartesian3;
+    let destPos: Cesium.Cartesian3;
+    let depBadgeText: string;
+    let arrBadgeText: string;
 
-      const hasAirportRoute = Boolean(selectedAircraft.route);
+    const hasAirportRoute = Boolean(selectedAircraft.route);
 
-      if (hasAirportRoute && selectedAircraft.route) {
-        const route = selectedAircraft.route;
-        pastPositions = this.generateSegmentArc(
-          route.originPosition,
-          selectedAircraft.position,
-          alt,
-          true,
-          25
-        );
-        futurePositions = this.generateSegmentArc(
-          selectedAircraft.position,
-          route.destinationPosition,
-          alt,
-          false,
-          25
-        );
-        originPos = Cesium.Cartesian3.fromDegrees(route.originPosition.longitude, route.originPosition.latitude, 300);
-        destPos = Cesium.Cartesian3.fromDegrees(route.destinationPosition.longitude, route.destinationPosition.latitude, 300);
-        depBadgeText = `DEP: ${route.originCode} (${route.originCity})`;
-        arrBadgeText = `ARR: ${route.destinationCode} (${route.destinationCity})`;
-      } else {
-        // En-route ADS-B flight: Navigation flight vector at CRUISING ALTITUDE (never plunge into the ocean!)
-        const heading = selectedAircraft.movement.heading;
-        const speed = Math.max(150, selectedAircraft.movement.speedKnots);
-        const trailKm = Math.min(250, speed * 0.45);
-        const projKm = Math.min(400, speed * 0.7);
+    if (hasAirportRoute && selectedAircraft.route) {
+      const route = selectedAircraft.route;
+      pastPositions = this.generateSegmentArc(
+        route.originPosition,
+        selectedAircraft.position,
+        alt,
+        true,
+        25
+      );
+      futurePositions = this.generateSegmentArc(
+        selectedAircraft.position,
+        route.destinationPosition,
+        alt,
+        false,
+        25
+      );
+      originPos = Cesium.Cartesian3.fromDegrees(route.originPosition.longitude, route.originPosition.latitude, 300);
+      destPos = Cesium.Cartesian3.fromDegrees(route.destinationPosition.longitude, route.destinationPosition.latitude, 300);
+      depBadgeText = `DEP: ${route.originCode} (${route.originCity})`;
+      arrBadgeText = `ARR: ${route.destinationCode} (${route.destinationCity})`;
+    } else {
+      // En-route ADS-B flight: Navigation flight vector at cruising altitude
+      const heading = selectedAircraft.movement.heading;
+      const speed = Math.max(150, selectedAircraft.movement.speedKnots);
+      const trailKm = Math.min(250, speed * 0.45);
+      const projKm = Math.min(400, speed * 0.7);
 
-        const pastPt = calculateDestinationPoint(selectedAircraft.position, (heading + 180) % 360, trailKm);
-        const futurePt = calculateDestinationPoint(selectedAircraft.position, heading, projKm);
+      const pastPt = calculateDestinationPoint(selectedAircraft.position, (heading + 180) % 360, trailKm);
+      const futurePt = calculateDestinationPoint(selectedAircraft.position, heading, projKm);
 
-        pastPositions = this.generateArc(pastPt, selectedAircraft.position, 0.0, 1.0, alt, 20);
-        futurePositions = this.generateArc(selectedAircraft.position, futurePt, 0.0, 1.0, alt, 20);
+      pastPositions = this.generateArc(pastPt, selectedAircraft.position, 0.0, 1.0, alt, 20);
+      futurePositions = this.generateArc(selectedAircraft.position, futurePt, 0.0, 1.0, alt, 20);
 
-        // Keep positions at flight cruising altitude (never drop to 300m in the sea)
-        originPos = Cesium.Cartesian3.fromDegrees(pastPt.longitude, pastPt.latitude, alt);
-        destPos = Cesium.Cartesian3.fromDegrees(futurePt.longitude, futurePt.latitude, alt);
+      originPos = Cesium.Cartesian3.fromDegrees(pastPt.longitude, pastPt.latitude, alt);
+      destPos = Cesium.Cartesian3.fromDegrees(futurePt.longitude, futurePt.latitude, alt);
 
-        depBadgeText = '';
-        arrBadgeText = `VECTOR: HDG ${heading}° (${speed} kts)`;
-      }
+      depBadgeText = '';
+      arrBadgeText = `VECTOR: HDG ${heading}° (${speed} kts)`;
+    }
 
-      // Past path visibility (origin to current aircraft)
-      const isOriginVisible = this.occluder.isPointVisible(originPos);
-      const isDestVisible = this.occluder.isPointVisible(destPos);
-      const pastVisible = isOriginVisible || this.occluder.isPointVisible(pastPositions[pastPositions.length - 1]);
-      const futureVisible = isDestVisible || this.occluder.isPointVisible(futurePositions[0]);
+    const isOriginVisible = this.occluder.isPointVisible(originPos);
+    const isDestVisible = this.occluder.isPointVisible(destPos);
+    const pastVisible = isOriginVisible || this.occluder.isPointVisible(pastPositions[pastPositions.length - 1]);
+    const futureVisible = isDestVisible || this.occluder.isPointVisible(futurePositions[0]);
 
-      if (!this.selectedPastPolyline) {
-        this.selectedPastPolyline = this.polylineCollection.add({
-          positions: pastPositions,
-          width: 3.5,
-          show: pastVisible,
-          material: Cesium.Material.fromType('PolylineDash', {
-            color: Cesium.Color.fromCssColorString('#5b8cb4'),
-            gapColor: Cesium.Color.TRANSPARENT,
-            dashLength: 16.0,
-            dashPattern: 255,
-          }),
-        });
-      } else {
-        this.selectedPastPolyline.show = pastVisible;
-        this.selectedPastPolyline.positions = pastPositions;
-      }
+    if (!this.selectedPastPolyline) {
+      this.selectedPastPolyline = this.polylineCollection.add({
+        positions: pastPositions,
+        width: 3.5,
+        show: pastVisible,
+        material: Cesium.Material.fromType('PolylineDash', {
+          color: Cesium.Color.fromCssColorString('#5b8cb4'),
+          gapColor: Cesium.Color.TRANSPARENT,
+          dashLength: 16.0,
+          dashPattern: 255,
+        }),
+      });
+    } else {
+      this.selectedPastPolyline.show = pastVisible;
+      this.selectedPastPolyline.positions = pastPositions;
+    }
 
-      // Future path visibility (current aircraft to destination)
-      if (!this.selectedFuturePolyline) {
-        this.selectedFuturePolyline = this.polylineCollection.add({
-          positions: futurePositions,
-          width: 2.8,
-          show: futureVisible,
-          material: Cesium.Material.fromType('PolylineDash', {
-            color: Cesium.Color.fromCssColorString('rgba(148, 163, 184, 0.85)'),
-            gapColor: Cesium.Color.TRANSPARENT,
-            dashLength: 16.0,
-            dashPattern: 255,
-          }),
-        });
-      } else {
-        this.selectedFuturePolyline.show = futureVisible;
-        this.selectedFuturePolyline.positions = futurePositions;
-      }
+    if (!this.selectedFuturePolyline) {
+      this.selectedFuturePolyline = this.polylineCollection.add({
+        positions: futurePositions,
+        width: 2.8,
+        show: futureVisible,
+        material: Cesium.Material.fromType('PolylineDash', {
+          color: Cesium.Color.fromCssColorString('rgba(148, 163, 184, 0.85)'),
+          gapColor: Cesium.Color.TRANSPARENT,
+          dashLength: 16.0,
+          dashPattern: 255,
+        }),
+      });
+    } else {
+      this.selectedFuturePolyline.show = futureVisible;
+      this.selectedFuturePolyline.positions = futurePositions;
+    }
 
-      // Origin Pin & Label (ONLY shown for authentic airport routes on land!)
-      if (hasAirportRoute) {
-        if (!this.originLabel) {
-          this.originLabel = this.labelCollection.add({
-            position: originPos,
-            text: depBadgeText,
-            font: '600 24px "JetBrains Mono", monospace',
-            scale: 0.5,
-            fillColor: Cesium.Color.WHITE,
-            style: Cesium.LabelStyle.FILL,
-            show: isOriginVisible,
-            showBackground: true,
-            backgroundColor: Cesium.Color.fromCssColorString('rgba(16, 185, 129, 0.95)'),
-            backgroundPadding: new Cesium.Cartesian2(16, 8),
-            pixelOffset: new Cesium.Cartesian2(0, -22),
-            disableDepthTestDistance: Number.POSITIVE_INFINITY,
-          });
-        } else {
-          this.originLabel.show = isOriginVisible;
-          this.originLabel.position = originPos;
-          if (this.originLabel.text !== depBadgeText) {
-            this.originLabel.text = depBadgeText;
-          }
-        }
-      } else if (this.originLabel) {
-        this.originLabel.show = false;
-      }
-
-      // Destination / Forward Vector Pin & Label (2x Supersampled)
-      if (!this.destLabel) {
-        this.destLabel = this.labelCollection.add({
-          position: destPos,
-          text: arrBadgeText,
+    if (hasAirportRoute) {
+      if (!this.originLabel) {
+        this.originLabel = this.labelCollection.add({
+          position: originPos,
+          text: depBadgeText,
           font: '600 24px "JetBrains Mono", monospace',
           scale: 0.5,
-          fillColor: hasAirportRoute ? Cesium.Color.WHITE : Cesium.Color.fromCssColorString('#38bdf8'),
+          fillColor: Cesium.Color.WHITE,
           style: Cesium.LabelStyle.FILL,
-          show: isDestVisible,
+          show: isOriginVisible,
           showBackground: true,
-          backgroundColor: hasAirportRoute
-            ? Cesium.Color.fromCssColorString('rgba(217, 119, 6, 0.95)')
-            : Cesium.Color.fromCssColorString('rgba(8, 15, 30, 0.92)'),
+          backgroundColor: Cesium.Color.fromCssColorString('rgba(16, 185, 129, 0.95)'),
           backgroundPadding: new Cesium.Cartesian2(16, 8),
           pixelOffset: new Cesium.Cartesian2(0, -22),
           disableDepthTestDistance: Number.POSITIVE_INFINITY,
         });
       } else {
-        this.destLabel.show = isDestVisible;
-        this.destLabel.position = destPos;
-        if (this.destLabel.text !== arrBadgeText) {
-          this.destLabel.text = arrBadgeText;
+        this.originLabel.show = isOriginVisible;
+        this.originLabel.position = originPos;
+        if (this.originLabel.text !== depBadgeText) {
+          this.originLabel.text = depBadgeText;
         }
-        this.destLabel.fillColor = hasAirportRoute ? Cesium.Color.WHITE : Cesium.Color.fromCssColorString('#38bdf8');
-        this.destLabel.backgroundColor = hasAirportRoute
+      }
+    } else if (this.originLabel) {
+      this.originLabel.show = false;
+    }
+
+    if (!this.destLabel) {
+      this.destLabel = this.labelCollection.add({
+        position: destPos,
+        text: arrBadgeText,
+        font: '600 24px "JetBrains Mono", monospace',
+        scale: 0.5,
+        fillColor: hasAirportRoute ? Cesium.Color.WHITE : Cesium.Color.fromCssColorString('#38bdf8'),
+        style: Cesium.LabelStyle.FILL,
+        show: isDestVisible,
+        showBackground: true,
+        backgroundColor: hasAirportRoute
           ? Cesium.Color.fromCssColorString('rgba(217, 119, 6, 0.95)')
-          : Cesium.Color.fromCssColorString('rgba(8, 15, 30, 0.92)');
-      }
-
-      // Ground radar beacons at airport endpoints (ONLY for real airport routes on land!)
-      if (hasAirportRoute) {
-        if (!this.originBillboard && this.airportPinTexture) {
-          this.originBillboard = this.billboardCollection.add({
-            position: originPos,
-            image: this.airportPinTexture,
-            show: isOriginVisible,
-            disableDepthTestDistance: Number.POSITIVE_INFINITY,
-            scale: 0.9,
-          });
-        } else if (this.originBillboard) {
-          this.originBillboard.show = isOriginVisible;
-          this.originBillboard.position = originPos;
-        }
-
-        if (!this.destBillboard && this.airportPinTexture) {
-          this.destBillboard = this.billboardCollection.add({
-            position: destPos,
-            image: this.airportPinTexture,
-            show: isDestVisible,
-            disableDepthTestDistance: Number.POSITIVE_INFINITY,
-            scale: 0.9,
-          });
-        } else if (this.destBillboard) {
-          this.destBillboard.show = isDestVisible;
-          this.destBillboard.position = destPos;
-        }
-      } else {
-        if (this.originBillboard) this.originBillboard.show = false;
-        if (this.destBillboard) this.destBillboard.show = false;
-      }
+          : Cesium.Color.fromCssColorString('rgba(8, 15, 30, 0.92)'),
+        backgroundPadding: new Cesium.Cartesian2(16, 8),
+        pixelOffset: new Cesium.Cartesian2(0, -22),
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      });
     } else {
-      // Hide selected route elements if none selected
-      if (this.selectedPastPolyline) this.selectedPastPolyline.show = false;
-      if (this.selectedFuturePolyline) this.selectedFuturePolyline.show = false;
-      if (this.originLabel) this.originLabel.show = false;
-      if (this.destLabel) this.destLabel.show = false;
+      this.destLabel.show = isDestVisible;
+      this.destLabel.position = destPos;
+      if (this.destLabel.text !== arrBadgeText) {
+        this.destLabel.text = arrBadgeText;
+      }
+      this.destLabel.fillColor = hasAirportRoute ? Cesium.Color.WHITE : Cesium.Color.fromCssColorString('#38bdf8');
+      this.destLabel.backgroundColor = hasAirportRoute
+        ? Cesium.Color.fromCssColorString('rgba(217, 119, 6, 0.95)')
+        : Cesium.Color.fromCssColorString('rgba(8, 15, 30, 0.92)');
+    }
+
+    if (hasAirportRoute) {
+      this.originBillboard = this.upsertBillboard(this.originBillboard, originPos, isOriginVisible);
+      this.destBillboard = this.upsertBillboard(this.destBillboard, destPos, isDestVisible);
+    } else {
       if (this.originBillboard) this.originBillboard.show = false;
       if (this.destBillboard) this.destBillboard.show = false;
     }

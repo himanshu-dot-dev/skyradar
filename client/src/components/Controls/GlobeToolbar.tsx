@@ -9,9 +9,14 @@ import {
   Route,
   CloudRain,
 } from 'lucide-react';
-import { useGlobeStore } from '../../store/globeStore';
+import { useGlobeStore, type ImageryLayerType } from '../../store/globeStore';
 import { useAircraftStore } from '../../store/aircraftStore';
 import type { CesiumGlobeHandle } from '../CesiumGlobe/CesiumGlobe';
+
+const IMAGERY_LAYERS: { id: ImageryLayerType; label: string }[] = [
+  { id: 'blue-marble', label: 'NASA Blue Marble' },
+  { id: 'dark-radar', label: 'Tactical Dark' },
+];
 
 interface GlobeToolbarProps {
   globeHandle: CesiumGlobeHandle | null;
@@ -180,16 +185,13 @@ export const GlobeToolbar: React.FC<GlobeToolbarProps> = ({ globeHandle }) => {
           <div style={{ fontSize: 9, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', padding: '2px 6px' }}>
             Base Layer
           </div>
-          {[
-            { id: 'blue-marble', label: 'NASA Blue Marble' },
-            { id: 'dark-radar', label: 'Tactical Dark' },
-          ].map((layer) => (
+          {IMAGERY_LAYERS.map((layer) => (
             <button
               key={layer.id}
               className={`filter-btn ${imageryLayer === layer.id ? 'active' : ''}`}
               style={{ textAlign: 'left', padding: '6px 8px', fontSize: 11 }}
               onClick={() => {
-                setImageryLayer(layer.id as any);
+                setImageryLayer(layer.id);
                 setShowLayerMenu(false);
               }}
             >
